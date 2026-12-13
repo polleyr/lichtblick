@@ -173,6 +173,11 @@ export const threeDee = {
   yDeviation: "Y deviation",
   yDeviationHelp: "The Y standard deviation to publish with pose estimates",
 
+  inputImageGeometry: "Input image geometry",
+  inputImageGeometryAuto: "Auto",
+  inputImageGeometryUnrectified: "Unrectified",
+  inputImageGeometryRectified: "Already rectified",
+
   // HUD Items and empty states
   noImageTopicsAvailable: "No image topics available.",
   imageTopicDNE: "Image topic does not exist.",

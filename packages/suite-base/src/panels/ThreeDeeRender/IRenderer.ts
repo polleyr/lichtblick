@@ -96,9 +96,13 @@ export type TestOptions = {
 };
 
 /** Settings pertaining to Image mode */
+export type InputImageGeometry = "auto" | "unrectified" | "rectified";
+
 export type ImageModeConfig = Partial<ColorModeSettings> & {
   /** Image topic to display */
   imageTopic?: string;
+  /** Geometry of the input image; absent in layouts created before this setting existed. */
+  inputImageGeometry?: InputImageGeometry;
   /** Topic containing CameraCalibration or CameraInfo */
   calibrationTopic?: string;
   /** Annotation topicName -> settings, analogous to {@link RendererConfig.topics} */

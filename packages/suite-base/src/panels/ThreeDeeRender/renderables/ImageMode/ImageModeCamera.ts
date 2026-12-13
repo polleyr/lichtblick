@@ -9,6 +9,8 @@ import * as THREE from "three";
 
 import { ICameraModel } from "@lichtblick/suite";
 
+import { RectifiedCameraModel } from "./imageGeometry";
+
 const DEFAULT_CAMERA_STATE = {
   near: 0.001,
   far: 1000,
@@ -35,6 +37,7 @@ export class ImageModeCamera extends THREE.PerspectiveCamera {
 
   public updateCamera(cameraModel: ICameraModel | undefined): void {
     this.#model = cameraModel;
+    this.#updateOrientation();
     this.#updateProjection();
   }
 
@@ -70,9 +73,37 @@ export class ImageModeCamera extends THREE.PerspectiveCamera {
     // By default the camera is facing down the -y axis with -z up,
     // where the image is on the +y axis with +z up.
     // To correct this we rotate the camera 180 degrees around the x axis.
-    this.quaternion.setFromEuler(new THREE.Euler(Math.PI, 0, THREE.MathUtils.degToRad(rotation)));
+    this.#updateOrientation();
 
     this.resetModifications();
+  }
+
+  #updateOrientation(): void {
+    this.quaternion.setFromEuler(
+      new THREE.Euler(Math.PI, 0, THREE.MathUtils.degToRad(this.#rotation)),
+    );
+    if (this.#model instanceof RectifiedCameraModel) {
+      const r = this.#model.rectificationRotation;
+      const inverseRotation = new THREE.Matrix4().set(
+        r[0],
+        r[3],
+        r[6],
+        0,
+        r[1],
+        r[4],
+        r[7],
+        0,
+        r[2],
+        r[5],
+        r[8],
+        0,
+        0,
+        0,
+        0,
+        1,
+      );
+      this.quaternion.premultiply(new THREE.Quaternion().setFromRotationMatrix(inverseRotation));
+    }
   }
 
   // eslint-disable-next-line @lichtblick/no-boolean-parameters

@@ -99,6 +99,7 @@ import { topicIsConvertibleToSchema } from "../../topicIsConvertibleToSchema";
 import { ICameraHandler } from "../ICameraHandler";
 import { getTopicMatchPrefix, sortPrefixMatchesToFront } from "../Images/topicPrefixMatching";
 import { colorModeSettingsFields } from "../colorMode";
+import { createRectifiedCameraModel, isRectifiedImage } from "./imageGeometry";
 
 const log = Logger.getLogger(__filename);
 
@@ -112,6 +113,7 @@ export class ImageMode
     | {
         model: ICameraModel;
         info: CameraInfo;
+        rectified: boolean;
       }
     | undefined;
 
@@ -520,6 +522,16 @@ export class ImageMode
       options: calibrationTopics,
       error: calibrationTopicError,
     };
+    fields.inputImageGeometry = {
+      label: t3D("inputImageGeometry"),
+      input: "select",
+      value: settings.inputImageGeometry ?? "unrectified",
+      options: [
+        { label: t3D("inputImageGeometryAuto"), value: "auto" },
+        { label: t3D("inputImageGeometryUnrectified"), value: "unrectified" },
+        { label: t3D("inputImageGeometryRectified"), value: "rectified" },
+      ],
+    };
     fields.synchronize = {
       input: "boolean",
       label: "Sync annotations",
@@ -642,6 +654,13 @@ export class ImageMode
       if (imageTopic) {
         this.setImageTopic(imageTopic);
       }
+    }
+
+    if (
+      this.#cameraModel &&
+      (imageTopicChanged || config.inputImageGeometry !== prevImageModeConfig.inputImageGeometry)
+    ) {
+      this.#updateCameraModel(this.#cameraModel.info);
     }
 
     if (config.rotation !== prevImageModeConfig.rotation) {
@@ -933,7 +952,14 @@ export class ImageMode
   #updateCameraModel(newCameraInfo: CameraInfo) {
     // If the camera info has not changed, we don't need to make a new model and can return the existing one
     const currentCameraInfo = this.#cameraModel?.info;
-    const dataEqual = cameraInfosEqual(currentCameraInfo, newCameraInfo);
+    const settings = this.getImageModeSettings();
+    const rectified = isRectifiedImage(
+      settings.inputImageGeometry ?? "unrectified",
+      settings.imageTopic,
+    );
+    const dataEqual =
+      cameraInfosEqual(currentCameraInfo, newCameraInfo) &&
+      this.#cameraModel?.rectified === rectified;
 
     if (dataEqual && currentCameraInfo != undefined) {
       return;
@@ -945,6 +971,7 @@ export class ImageMode
       this.#cameraModel = {
         model,
         info: newCameraInfo,
+        rectified,
       };
       this.#annotations.updateCameraModel(model);
     }
@@ -958,7 +985,10 @@ export class ImageMode
   #getCameraModel(cameraInfo: CameraInfo): ICameraModel | undefined {
     let model = undefined;
     try {
-      model = selectCameraModel(cameraInfo, this.customCameraModels);
+      const settings = this.getImageModeSettings();
+      model = isRectifiedImage(settings.inputImageGeometry ?? "unrectified", settings.imageTopic)
+        ? createRectifiedCameraModel(cameraInfo)
+        : selectCameraModel(cameraInfo, this.customCameraModels);
       this.renderer.settings.errors.remove(CALIBRATION_TOPIC_PATH, CAMERA_MODEL);
     } catch (errUnk) {
       this.#cameraModel = undefined;
