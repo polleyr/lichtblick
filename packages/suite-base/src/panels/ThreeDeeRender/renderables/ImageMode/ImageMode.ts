@@ -117,6 +117,9 @@ export class ImageMode
       }
     | undefined;
 
+  #lastCameraInfo: CameraInfo | undefined;
+  #geometryConfig: Pick<ImageModeConfig, "imageTopic" | "calibrationTopic" | "inputImageGeometry">;
+
   readonly #annotations: ImageAnnotations;
 
   protected imageRenderable: ImageRenderable | undefined;
@@ -141,6 +144,7 @@ export class ImageMode
     const canvasSize = renderer.input.canvasSize;
 
     const config = this.getImageModeSettings();
+    this.#geometryConfig = config;
 
     this.#camera.setCanvasSize(canvasSize.width, canvasSize.height);
     this.#camera.setRotation(config.rotation);
@@ -208,6 +212,7 @@ export class ImageMode
       this.renderer.queueAnimationFrame();
     });
 
+    this.renderer.on("configChange", this.#handleGeometryConfigChange);
     this.renderer.on("topicsChanged", this.#handleTopicsChanged);
     this.#handleTopicsChanged();
   }
@@ -314,6 +319,7 @@ export class ImageMode
     this.renderer.settings.errors.off("update", this.#handleErrorChange);
     this.renderer.settings.errors.off("clear", this.#handleErrorChange);
     this.renderer.settings.errors.off("remove", this.#handleErrorChange);
+    this.renderer.off("configChange", this.#handleGeometryConfigChange);
     this.renderer.off("topicsChanged", this.#handleTopicsChanged);
     this.#annotations.dispose();
     this.imageRenderable?.dispose();
@@ -656,13 +662,6 @@ export class ImageMode
       }
     }
 
-    if (
-      this.#cameraModel &&
-      (imageTopicChanged || config.inputImageGeometry !== prevImageModeConfig.inputImageGeometry)
-    ) {
-      this.#updateCameraModel(this.#cameraModel.info);
-    }
-
     if (config.rotation !== prevImageModeConfig.rotation) {
       this.#camera.setRotation(config.rotation);
     }
@@ -697,6 +696,34 @@ export class ImageMode
 
     // Update the settings sidebar
     this.updateSettingsTree();
+  };
+
+  /** Keep geometry synchronized for settings, drag-and-drop, and other config updates. */
+  #handleGeometryConfigChange = (): void => {
+    const previous = this.#geometryConfig;
+    const config = this.getImageModeSettings();
+    this.#geometryConfig = config;
+
+    const imageChanged = previous.imageTopic !== config.imageTopic;
+    const calibrationChanged = previous.calibrationTopic !== config.calibrationTopic;
+    const geometryChanged =
+      isRectifiedImage(previous.inputImageGeometry ?? "unrectified", previous.imageTopic) !==
+      isRectifiedImage(config.inputImageGeometry ?? "unrectified", config.imageTopic);
+
+    if (calibrationChanged) {
+      this.#clearCameraModel();
+    }
+    if (imageChanged) {
+      this.#removeImageRenderable();
+    }
+    if (imageChanged || calibrationChanged) {
+      this.messageHandler.setConfig(config);
+    }
+    if (geometryChanged && this.#lastCameraInfo) {
+      this.#updateCameraModel(this.#lastCameraInfo);
+      this.#updateViewAndRenderables();
+      this.renderer.queueAnimationFrame();
+    }
   };
 
   public override getDropEffectForPath = (
@@ -813,7 +840,11 @@ export class ImageMode
   };
 
   #clearCameraModel = (): void => {
+    this.#lastCameraInfo = undefined;
     this.#cameraModel = undefined;
+    if (this.imageRenderable) {
+      this.imageRenderable.visible = false;
+    }
     this.#camera.updateCamera(undefined);
     this.#camera.updateProjectionMatrix();
   };
@@ -920,7 +951,7 @@ export class ImageMode
    * Updates renderable, frame, and camera to be in sync with current camera model
    */
   #updateViewAndRenderables(): void {
-    const cameraInfo = this.#cameraModel?.info;
+    const cameraInfo = this.#lastCameraInfo;
     if (!this.#fallbackCameraModelActive() && !cameraInfo) {
       this.renderer.settings.errors.add(
         CALIBRATION_TOPIC_PATH,
@@ -939,6 +970,7 @@ export class ImageMode
       this.#updateAnnotationsScale();
       const imageRenderable = this.imageRenderable;
       if (imageRenderable) {
+        imageRenderable.visible = true;
         imageRenderable.userData.cameraInfo = this.#cameraModel.info;
         imageRenderable.setCameraModel(this.#cameraModel.model);
         imageRenderable.update();
@@ -950,6 +982,7 @@ export class ImageMode
    * update this.cameraModel with a new model if the camera info has changed
    */
   #updateCameraModel(newCameraInfo: CameraInfo) {
+    this.#lastCameraInfo = newCameraInfo;
     // If the camera info has not changed, we don't need to make a new model and can return the existing one
     const currentCameraInfo = this.#cameraModel?.info;
     const settings = this.getImageModeSettings();
@@ -992,6 +1025,10 @@ export class ImageMode
       this.renderer.settings.errors.remove(CALIBRATION_TOPIC_PATH, CAMERA_MODEL);
     } catch (errUnk) {
       this.#cameraModel = undefined;
+      this.#camera.updateCamera(undefined);
+      if (this.imageRenderable) {
+        this.imageRenderable.visible = false;
+      }
       const err = errUnk as Error;
       this.renderer.settings.errors.add(CALIBRATION_TOPIC_PATH, CAMERA_MODEL, err.message);
     }

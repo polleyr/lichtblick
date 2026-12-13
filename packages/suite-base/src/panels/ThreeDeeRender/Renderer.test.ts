@@ -19,6 +19,10 @@ import { DEFAULT_SCENE_EXTENSION_CONFIG } from "@lichtblick/suite-base/panels/Th
 import { DEFAULT_CAMERA_STATE } from "@lichtblick/suite-base/panels/ThreeDeeRender/camera";
 import { HOVER_PICK_THROTTLE_MS } from "@lichtblick/suite-base/panels/ThreeDeeRender/constants";
 import { CameraStateSettings } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/CameraStateSettings";
+import { ImageMode } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/ImageMode";
+import { ImageModeCamera } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/ImageModeCamera";
+import { buildCameraInfo } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/builders/CameraInfoBuilder";
+import { RectifiedCameraModel } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/imageGeometry";
 import { DEFAULT_PUBLISH_SETTINGS } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/PublishSettings";
 import { TFMessage, TransformStamped } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { makePose } from "@lichtblick/suite-base/panels/ThreeDeeRender/transforms";
@@ -231,6 +235,132 @@ describe("3D Renderer", () => {
   });
   afterEach(() => {
     (console.warn as jest.Mock).mockClear();
+  });
+
+  describe("Image panel camera geometry changes", () => {
+    function makeImageRenderer(mode: "auto" | "unrectified" = "unrectified") {
+      const renderer = new Renderer({
+        ...defaultRendererProps,
+        canvas,
+        interfaceMode: "image",
+        config: {
+          ...defaultRendererConfig,
+          imageMode: {
+            imageTopic: "/camera/image_color",
+            calibrationTopic: "/camera/camera_info",
+            inputImageGeometry: mode,
+          },
+        },
+      });
+      const panel = renderer.sceneExtensions.get(ImageMode.extensionId) as ImageMode;
+      const camera = panel.getActiveCamera() as ImageModeCamera;
+      const updateCamera = jest.spyOn(camera, "updateCamera");
+      const calibration = panel
+        .getSubscriptions()
+        .find(
+          (subscription) =>
+            subscription.type === "schema" &&
+            subscription.schemaNames.has("sensor_msgs/CameraInfo"),
+        );
+      if (!calibration) {
+        throw new Error("CameraInfo subscription missing");
+      }
+      return { renderer, panel, updateCamera, calibration };
+    }
+
+    it("should recover after a failed raw model when the user selects rectified geometry", () => {
+      // Given a paused recording with an unsupported distortion model and one CameraInfo message
+      const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
+      const info = { ...buildCameraInfo(), distortion_model: "equidistant" };
+      calibration.subscription.handler({
+        topic: "/camera/camera_info",
+        schemaName: "sensor_msgs/CameraInfo",
+        receiveTime: fromNanoSec(0n),
+        sizeInBytes: 0,
+        message: info,
+      });
+      expect(
+        renderer.settings.errors.hasError(["imageMode", "calibrationTopic"], "CameraModel"),
+      ).toBe(true);
+      // When the user selects already rectified without another message
+      panel.handleSettingsAction({
+        action: "update",
+        payload: { input: "select", path: ["imageMode", "inputImageGeometry"], value: "rectified" },
+      });
+      // Then the panel constructs a rectified camera and clears the model error
+      expect(updateCamera).toHaveBeenLastCalledWith(expect.any(RectifiedCameraModel));
+      expect(
+        renderer.settings.errors.hasError(["imageMode", "calibrationTopic"], "CameraModel"),
+      ).toBe(false);
+      renderer.dispose();
+    });
+
+    it("should update the model on dropped topics in auto mode without another CameraInfo", () => {
+      // Given a raw image and one calibration message shared by both image topics
+      const { renderer, updateCamera, calibration } = makeImageRenderer("auto");
+      calibration.subscription.handler({
+        topic: "/camera/camera_info",
+        schemaName: "sensor_msgs/CameraInfo",
+        receiveTime: fromNanoSec(0n),
+        sizeInBytes: 0,
+        message: buildCameraInfo(),
+      });
+      expect(updateCamera.mock.lastCall?.[0]).not.toBeInstanceOf(RectifiedCameraModel);
+      // When a rectified image topic is dropped onto the panel
+      renderer.handleDrop([
+        {
+          path: "/camera/image_rect_color",
+          topicName: "/camera/image_rect_color",
+          rootSchemaName: "sensor_msgs/Image",
+          isTopic: true,
+          isLeaf: true,
+        },
+      ]);
+      // Then the existing CameraInfo is used to update the active camera immediately
+      expect(updateCamera).toHaveBeenLastCalledWith(expect.any(RectifiedCameraModel));
+      // When switching back to a raw topic, the old rectified model is also replaced
+      renderer.handleDrop([
+        {
+          path: "/camera/image_color",
+          topicName: "/camera/image_color",
+          rootSchemaName: "sensor_msgs/Image",
+          isTopic: true,
+          isLeaf: true,
+        },
+      ]);
+      expect(updateCamera.mock.lastCall?.[0]).not.toBeInstanceOf(RectifiedCameraModel);
+      expect(updateCamera.mock.lastCall?.[0]).toBeDefined();
+      renderer.dispose();
+    });
+
+    it("should discard cached calibration when the calibration topic changes", () => {
+      // Given a valid calibration for the original topic
+      const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
+      calibration.subscription.handler({
+        topic: "/camera/camera_info",
+        schemaName: "sensor_msgs/CameraInfo",
+        receiveTime: fromNanoSec(0n),
+        sizeInBytes: 0,
+        message: buildCameraInfo(),
+      });
+      // When the calibration topic changes and geometry is overridden before any new message
+      panel.handleSettingsAction({
+        action: "update",
+        payload: {
+          input: "select",
+          path: ["imageMode", "calibrationTopic"],
+          value: "/other/camera_info",
+        },
+      });
+      updateCamera.mockClear();
+      panel.handleSettingsAction({
+        action: "update",
+        payload: { input: "select", path: ["imageMode", "inputImageGeometry"], value: "rectified" },
+      });
+      // Then the previous topic's calibration is not reused
+      expect(updateCamera).not.toHaveBeenCalledWith(expect.any(RectifiedCameraModel));
+      renderer.dispose();
+    });
   });
 
   it("constructs a renderer without error", () => {
