@@ -23,7 +23,35 @@ export function isRectifiedImage(mode: InputImageGeometry, topic: string | undef
   );
 }
 
-/** Camera model for rectified pixels expressed in the original optical frame. */
+// Allow normal rounding in calibration files while rejecting non-rotations.
+const ROTATION_TOLERANCE = 1e-4;
+
+function rectificationRotation(rotation: Matrix3 | []): Matrix3 {
+  if (rotation.length === 0) {
+    return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  }
+  const r = rotation;
+  const determinant =
+    r[0] * (r[4] * r[8] - r[5] * r[7]) -
+    r[1] * (r[3] * r[8] - r[5] * r[6]) +
+    r[2] * (r[3] * r[7] - r[4] * r[6]);
+  let valid = r.every(Number.isFinite) && Math.abs(determinant - 1) <= ROTATION_TOLERANCE;
+  for (let i = 0; i < 3; i++) {
+    for (let j = i; j < 3; j++) {
+      const dot = r[i]! * r[j]! + r[i + 3]! * r[j + 3]! + r[i + 6]! * r[j + 6]!;
+      valid &&= Math.abs(dot - (i === j ? 1 : 0)) <= ROTATION_TOLERANCE;
+    }
+  }
+  if (!valid) {
+    throw new Error("Invalid CameraInfo.R: expected a finite, proper rotation matrix");
+  }
+  return r;
+}
+
+/**
+ * Camera model for rectified pixels expressed in the original optical frame.
+ * Stereo translation offsets in P are not supported.
+ */
 export class RectifiedCameraModel extends PinholeCameraModel {
   public readonly rectificationRotation: Matrix3;
 
@@ -36,7 +64,7 @@ export class RectifiedCameraModel extends PinholeCameraModel {
       K: [p[0]!, p[1]!, p[2]!, p[4]!, p[5]!, p[6]!, p[8]!, p[9]!, p[10]!],
       R: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     });
-    this.rectificationRotation = info.R.length === 9 ? info.R : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    this.rectificationRotation = rectificationRotation(info.R);
   }
 
   public override projectPixelTo3dPlane(out: Vector3, pixel: Readonly<Vector2>): Vector3 {

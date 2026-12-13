@@ -333,6 +333,31 @@ describe("3D Renderer", () => {
       renderer.dispose();
     });
 
+    it("should report an invalid rectification matrix instead of using it", () => {
+      // Given the Image panel in rectified mode and a calibration with a zero matrix
+      const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
+      panel.handleSettingsAction({
+        action: "update",
+        payload: { input: "select", path: ["imageMode", "inputImageGeometry"], value: "rectified" },
+      });
+      const info = buildCameraInfo();
+      info.R = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      // When the calibration message is received
+      calibration.subscription.handler({
+        topic: "/camera/camera_info",
+        schemaName: "sensor_msgs/CameraInfo",
+        receiveTime: fromNanoSec(0n),
+        sizeInBytes: 0,
+        message: info,
+      });
+      // Then the panel reports the error and does not apply the invalid camera model
+      expect(
+        renderer.settings.errors.errors.errorAtPath(["imageMode", "calibrationTopic"]),
+      ).toContain("Invalid CameraInfo.R");
+      expect(updateCamera).not.toHaveBeenCalledWith(expect.any(RectifiedCameraModel));
+      renderer.dispose();
+    });
+
     it("should discard cached calibration when the calibration topic changes", () => {
       // Given a valid calibration for the original topic
       const { renderer, panel, updateCamera, calibration } = makeImageRenderer();

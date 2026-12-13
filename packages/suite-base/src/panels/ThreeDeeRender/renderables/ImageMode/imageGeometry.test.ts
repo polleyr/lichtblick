@@ -65,6 +65,41 @@ describe("input image geometry", () => {
     // Then the original calibration remains unchanged
     expect(info).toEqual(original);
   });
+  it("should use identity when the rectification rotation is absent", () => {
+    // Given a camera calibration without a rectification rotation
+    const info = buildCameraInfo();
+    info.R = [];
+    // When the rectified camera model is constructed
+    const model = createRectifiedCameraModel(info);
+    // Then pixels are projected in the original camera frame
+    expect(model.projectPixelTo3dPlane({ x: 0, y: 0, z: 0 }, { x: 400, y: 302 })).toEqual({
+      x: expect.closeTo(0.2),
+      y: expect.closeTo(0.2),
+      z: 1,
+    });
+  });
+  it.each([
+    ["zero", [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+    ["reflection", [-1, 0, 0, 0, 1, 0, 0, 0, 1]],
+    ["scaling", [2, 0, 0, 0, 1, 0, 0, 0, 1]],
+    ["shear", [1, 0.1, 0, 0, 1, 0, 0, 0, 1]],
+    ["non-finite", [NaN, 0, 0, 0, 1, 0, 0, 0, 1]],
+  ] as const)("should reject a %s matrix as a rectification rotation", (_name, rotation) => {
+    // Given a calibration whose R is not a proper rotation
+    const info = buildCameraInfo();
+    info.R = [...rotation];
+    // When the rectified model is constructed, then a useful error is raised
+    expect(() => createRectifiedCameraModel(info)).toThrow("Invalid CameraInfo.R");
+  });
+  it("should accept a rounded rectification rotation", () => {
+    // Given a rotation rounded to six decimal places
+    const info = buildCameraInfo();
+    info.R = [0.988771, 0, 0.149438, 0, 1, 0, -0.149438, 0, 0.988771];
+    // When the rectified model is constructed
+    const model = createRectifiedCameraModel(info);
+    // Then the calibrated rotation is retained
+    expect(model.rectificationRotation).toEqual(info.R);
+  });
   it("should align image pixels and 3D points when rectification has a rotation", () => {
     // Given a camera with a non-identity rectification rotation
     const info = buildCameraInfo();
