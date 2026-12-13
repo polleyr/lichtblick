@@ -95,9 +95,9 @@ export type TestOptions = {
   debugPicking?: boolean;
 };
 
-/** Settings pertaining to Image mode */
 export type InputImageGeometry = "auto" | "unrectified" | "rectified";
 
+/** Settings pertaining to Image mode */
 export type ImageModeConfig = Partial<ColorModeSettings> & {
   /** Image topic to display */
   imageTopic?: string;

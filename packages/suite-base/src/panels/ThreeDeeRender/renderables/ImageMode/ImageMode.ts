@@ -979,11 +979,11 @@ export class ImageMode
   }
 
   /**
-   * update this.cameraModel with a new model if the camera info has changed
+   * Update the camera model when the calibration or effective image geometry changes.
    */
   #updateCameraModel(newCameraInfo: CameraInfo) {
     this.#lastCameraInfo = newCameraInfo;
-    // If the camera info has not changed, we don't need to make a new model and can return the existing one
+    // Reuse the model when both the calibration and effective image geometry are unchanged.
     const currentCameraInfo = this.#cameraModel?.info;
     const settings = this.getImageModeSettings();
     const rectified = isRectifiedImage(

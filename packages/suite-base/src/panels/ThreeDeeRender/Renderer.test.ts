@@ -271,7 +271,7 @@ describe("3D Renderer", () => {
     }
 
     it("should recover after a failed raw model when the user selects rectified geometry", () => {
-      // Given a paused recording with an unsupported distortion model and one CameraInfo message
+      // Given: a paused recording with an unsupported distortion model and one CameraInfo message
       const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
       const info = { ...buildCameraInfo(), distortion_model: "equidistant" };
       calibration.subscription.handler({
@@ -284,12 +284,12 @@ describe("3D Renderer", () => {
       expect(
         renderer.settings.errors.hasError(["imageMode", "calibrationTopic"], "CameraModel"),
       ).toBe(true);
-      // When the user selects already rectified without another message
+      // When: the user selects already rectified without another message
       panel.handleSettingsAction({
         action: "update",
         payload: { input: "select", path: ["imageMode", "inputImageGeometry"], value: "rectified" },
       });
-      // Then the panel constructs a rectified camera and clears the model error
+      // Then: the panel constructs a rectified camera and clears the model error
       expect(updateCamera).toHaveBeenLastCalledWith(expect.any(RectifiedCameraModel));
       expect(
         renderer.settings.errors.hasError(["imageMode", "calibrationTopic"], "CameraModel"),
@@ -298,7 +298,7 @@ describe("3D Renderer", () => {
     });
 
     it("should update the model on dropped topics in auto mode without another CameraInfo", () => {
-      // Given a raw image and one calibration message shared by both image topics
+      // Given: a raw image and one calibration message shared by both image topics
       const { renderer, updateCamera, calibration } = makeImageRenderer("auto");
       calibration.subscription.handler({
         topic: "/camera/camera_info",
@@ -308,7 +308,7 @@ describe("3D Renderer", () => {
         message: buildCameraInfo(),
       });
       expect(updateCamera.mock.lastCall?.[0]).not.toBeInstanceOf(RectifiedCameraModel);
-      // When a rectified image topic is dropped onto the panel
+      // When: a rectified image topic is dropped onto the panel
       renderer.handleDrop([
         {
           path: "/camera/image_rect_color",
@@ -318,9 +318,9 @@ describe("3D Renderer", () => {
           isLeaf: true,
         },
       ]);
-      // Then the existing CameraInfo is used to update the active camera immediately
+      // Then: the existing CameraInfo is used to update the active camera immediately
       expect(updateCamera).toHaveBeenLastCalledWith(expect.any(RectifiedCameraModel));
-      // When switching back to a raw topic, the old rectified model is also replaced
+      // When: switching back to a raw topic, the old rectified model is also replaced
       renderer.handleDrop([
         {
           path: "/camera/image_color",
@@ -336,7 +336,7 @@ describe("3D Renderer", () => {
     });
 
     it("should report an invalid rectification matrix instead of using it", () => {
-      // Given the Image panel in rectified mode and a calibration with a zero matrix
+      // Given: the Image panel in rectified mode and a calibration with a zero matrix
       const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
       panel.handleSettingsAction({
         action: "update",
@@ -344,7 +344,7 @@ describe("3D Renderer", () => {
       });
       const info = buildCameraInfo();
       info.R = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-      // When the calibration message is received
+      // When: the calibration message is received
       calibration.subscription.handler({
         topic: "/camera/camera_info",
         schemaName: "sensor_msgs/CameraInfo",
@@ -352,7 +352,7 @@ describe("3D Renderer", () => {
         sizeInBytes: 0,
         message: info,
       });
-      // Then the panel reports the error and does not apply the invalid camera model
+      // Then: the panel reports the error and does not apply the invalid camera model
       expect(
         renderer.settings.errors.errors.errorAtPath(["imageMode", "calibrationTopic"]),
       ).toContain("Invalid CameraInfo.R");
@@ -390,7 +390,7 @@ describe("3D Renderer", () => {
     }
 
     it("should keep the previous image visible during the seek grace period", () => {
-      // Given an Image panel displaying an image with a selected calibration
+      // Given: an existing image renderable with a selected calibration
       jest.useFakeTimers();
       const setImage = jest
         .spyOn(ImageRenderable.prototype, "setImage")
@@ -398,10 +398,10 @@ describe("3D Renderer", () => {
       const { renderer, panel } = makeImageRenderer();
       try {
         const image = receiveImage(panel);
-        // When the panel is cleared for a seek
+        // When: the panel is cleared for a seek
         panel.removeAllRenderables();
         jest.advanceTimersByTime(REMOVE_IMAGE_TIMEOUT_MS - 1);
-        // Then the old image remains visible until the timeout expires
+        // Then: the old image remains visible until the timeout expires
         expect(image.visible).toBe(true);
         expect(image.parent).toBe(panel);
         jest.advanceTimersByTime(1);
@@ -414,7 +414,7 @@ describe("3D Renderer", () => {
     });
 
     it("should cancel delayed image removal when a replacement arrives after a seek", () => {
-      // Given an Image panel displaying an image
+      // Given: an existing image renderable
       jest.useFakeTimers();
       const setImage = jest
         .spyOn(ImageRenderable.prototype, "setImage")
@@ -422,12 +422,12 @@ describe("3D Renderer", () => {
       const { renderer, panel } = makeImageRenderer();
       try {
         const image = receiveImage(panel);
-        // When a new image arrives before the seek timeout
+        // When: a new image arrives before the seek timeout
         panel.removeAllRenderables();
         jest.advanceTimersByTime(REMOVE_IMAGE_TIMEOUT_MS - 1);
         const replacement = receiveImage(panel);
         jest.advanceTimersByTime(1);
-        // Then the retained renderable is still present and visible
+        // Then: the retained renderable is still present and visible
         expect(replacement).toBe(image);
         expect(image.visible).toBe(true);
         expect(image.parent).toBe(panel);
@@ -439,14 +439,14 @@ describe("3D Renderer", () => {
     });
 
     it("should hide the old image immediately when the calibration topic changes", () => {
-      // Given an Image panel displaying an image
+      // Given: an existing image renderable
       const setImage = jest
         .spyOn(ImageRenderable.prototype, "setImage")
         .mockImplementation(() => {});
       const { renderer, panel } = makeImageRenderer();
       try {
         const image = receiveImage(panel);
-        // When a different calibration topic is selected
+        // When: a different calibration topic is selected
         panel.handleSettingsAction({
           action: "update",
           payload: {
@@ -455,7 +455,7 @@ describe("3D Renderer", () => {
             value: "/other/camera_info",
           },
         });
-        // Then the image is hidden until a compatible model is available
+        // Then: the image is hidden until a compatible model is available
         expect(image.visible).toBe(false);
       } finally {
         renderer.dispose();
@@ -464,14 +464,14 @@ describe("3D Renderer", () => {
     });
 
     it("should hide the old image immediately if camera model creation fails", () => {
-      // Given an Image panel displaying an image
+      // Given: an existing image renderable
       const setImage = jest
         .spyOn(ImageRenderable.prototype, "setImage")
         .mockImplementation(() => {});
       const { renderer, panel, calibration } = makeImageRenderer();
       try {
         const image = receiveImage(panel);
-        // When an unsupported calibration model is received
+        // When: an unsupported calibration model is received
         calibration.subscription.handler({
           topic: "/camera/camera_info",
           schemaName: "sensor_msgs/CameraInfo",
@@ -479,7 +479,7 @@ describe("3D Renderer", () => {
           sizeInBytes: 0,
           message: { ...buildCameraInfo(), distortion_model: "equidistant" },
         });
-        // Then the panel hides the old image instead of retaining a stale camera model
+        // Then: the panel hides the old image instead of retaining a stale camera model
         expect(image.visible).toBe(false);
       } finally {
         renderer.dispose();
@@ -488,7 +488,7 @@ describe("3D Renderer", () => {
     });
 
     it("should discard cached calibration when the calibration topic changes", () => {
-      // Given a valid calibration for the original topic
+      // Given: a valid calibration for the original topic
       const { renderer, panel, updateCamera, calibration } = makeImageRenderer();
       calibration.subscription.handler({
         topic: "/camera/camera_info",
@@ -497,7 +497,7 @@ describe("3D Renderer", () => {
         sizeInBytes: 0,
         message: buildCameraInfo(),
       });
-      // When the calibration topic changes and geometry is overridden before any new message
+      // When: the calibration topic changes and geometry is overridden before any new message
       panel.handleSettingsAction({
         action: "update",
         payload: {
@@ -511,7 +511,7 @@ describe("3D Renderer", () => {
         action: "update",
         payload: { input: "select", path: ["imageMode", "inputImageGeometry"], value: "rectified" },
       });
-      // Then the previous topic's calibration is not reused
+      // Then: the previous topic's calibration is not reused
       expect(updateCamera).not.toHaveBeenCalledWith(expect.any(RectifiedCameraModel));
       renderer.dispose();
     });
