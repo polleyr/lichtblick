@@ -22,7 +22,9 @@ import { CameraStateSettings } from "@lichtblick/suite-base/panels/ThreeDeeRende
 import { ImageMode } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/ImageMode";
 import { ImageModeCamera } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/ImageModeCamera";
 import { buildCameraInfo } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/builders/CameraInfoBuilder";
+import { REMOVE_IMAGE_TIMEOUT_MS } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/constants";
 import { RectifiedCameraModel } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/imageGeometry";
+import { ImageRenderable } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/Images/ImageRenderable";
 import { DEFAULT_PUBLISH_SETTINGS } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/PublishSettings";
 import { TFMessage, TransformStamped } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { makePose } from "@lichtblick/suite-base/panels/ThreeDeeRender/transforms";
@@ -356,6 +358,133 @@ describe("3D Renderer", () => {
       ).toContain("Invalid CameraInfo.R");
       expect(updateCamera).not.toHaveBeenCalledWith(expect.any(RectifiedCameraModel));
       renderer.dispose();
+    });
+
+    function receiveImage(panel: ImageMode): ImageRenderable {
+      const imageSubscription = panel
+        .getSubscriptions()
+        .find(
+          (subscription) =>
+            subscription.type === "schema" &&
+            subscription.schemaNames.has("sensor_msgs/CompressedImage"),
+        );
+      if (!imageSubscription) {
+        throw new Error("Image subscription missing");
+      }
+      imageSubscription.subscription.handler({
+        topic: "/camera/image_color",
+        schemaName: "sensor_msgs/CompressedImage",
+        receiveTime: fromNanoSec(0n),
+        sizeInBytes: 0,
+        message: {
+          header: { frame_id: "camera", stamp: fromNanoSec(0n) },
+          format: "jpeg",
+          data: new Uint8Array(),
+        },
+      });
+      const renderable = panel.children.find((child) => child instanceof ImageRenderable);
+      if (!(renderable instanceof ImageRenderable)) {
+        throw new Error("Image renderable missing");
+      }
+      return renderable;
+    }
+
+    it("should keep the previous image visible during the seek grace period", () => {
+      // Given an Image panel displaying an image with a selected calibration
+      jest.useFakeTimers();
+      const setImage = jest
+        .spyOn(ImageRenderable.prototype, "setImage")
+        .mockImplementation(() => {});
+      const { renderer, panel } = makeImageRenderer();
+      try {
+        const image = receiveImage(panel);
+        // When the panel is cleared for a seek
+        panel.removeAllRenderables();
+        jest.advanceTimersByTime(REMOVE_IMAGE_TIMEOUT_MS - 1);
+        // Then the old image remains visible until the timeout expires
+        expect(image.visible).toBe(true);
+        expect(image.parent).toBe(panel);
+        jest.advanceTimersByTime(1);
+        expect(image.parent).toBeNull();
+      } finally {
+        renderer.dispose();
+        setImage.mockRestore();
+        jest.useRealTimers();
+      }
+    });
+
+    it("should cancel delayed image removal when a replacement arrives after a seek", () => {
+      // Given an Image panel displaying an image
+      jest.useFakeTimers();
+      const setImage = jest
+        .spyOn(ImageRenderable.prototype, "setImage")
+        .mockImplementation(() => {});
+      const { renderer, panel } = makeImageRenderer();
+      try {
+        const image = receiveImage(panel);
+        // When a new image arrives before the seek timeout
+        panel.removeAllRenderables();
+        jest.advanceTimersByTime(REMOVE_IMAGE_TIMEOUT_MS - 1);
+        const replacement = receiveImage(panel);
+        jest.advanceTimersByTime(1);
+        // Then the retained renderable is still present and visible
+        expect(replacement).toBe(image);
+        expect(image.visible).toBe(true);
+        expect(image.parent).toBe(panel);
+      } finally {
+        renderer.dispose();
+        setImage.mockRestore();
+        jest.useRealTimers();
+      }
+    });
+
+    it("should hide the old image immediately when the calibration topic changes", () => {
+      // Given an Image panel displaying an image
+      const setImage = jest
+        .spyOn(ImageRenderable.prototype, "setImage")
+        .mockImplementation(() => {});
+      const { renderer, panel } = makeImageRenderer();
+      try {
+        const image = receiveImage(panel);
+        // When a different calibration topic is selected
+        panel.handleSettingsAction({
+          action: "update",
+          payload: {
+            input: "select",
+            path: ["imageMode", "calibrationTopic"],
+            value: "/other/camera_info",
+          },
+        });
+        // Then the image is hidden until a compatible model is available
+        expect(image.visible).toBe(false);
+      } finally {
+        renderer.dispose();
+        setImage.mockRestore();
+      }
+    });
+
+    it("should hide the old image immediately if camera model creation fails", () => {
+      // Given an Image panel displaying an image
+      const setImage = jest
+        .spyOn(ImageRenderable.prototype, "setImage")
+        .mockImplementation(() => {});
+      const { renderer, panel, calibration } = makeImageRenderer();
+      try {
+        const image = receiveImage(panel);
+        // When an unsupported calibration model is received
+        calibration.subscription.handler({
+          topic: "/camera/camera_info",
+          schemaName: "sensor_msgs/CameraInfo",
+          receiveTime: fromNanoSec(0n),
+          sizeInBytes: 0,
+          message: { ...buildCameraInfo(), distortion_model: "equidistant" },
+        });
+        // Then the panel hides the old image instead of retaining a stale camera model
+        expect(image.visible).toBe(false);
+      } finally {
+        renderer.dispose();
+        setImage.mockRestore();
+      }
     });
 
     it("should discard cached calibration when the calibration topic changes", () => {

@@ -711,6 +711,9 @@ export class ImageMode
       isRectifiedImage(config.inputImageGeometry ?? "unrectified", config.imageTopic);
 
     if (calibrationChanged) {
+      if (this.imageRenderable) {
+        this.imageRenderable.visible = false;
+      }
       this.#clearCameraModel();
     }
     if (imageChanged) {
@@ -842,9 +845,6 @@ export class ImageMode
   #clearCameraModel = (): void => {
     this.#lastCameraInfo = undefined;
     this.#cameraModel = undefined;
-    if (this.imageRenderable) {
-      this.imageRenderable.visible = false;
-    }
     this.#camera.updateCamera(undefined);
     this.#camera.updateProjectionMatrix();
   };
